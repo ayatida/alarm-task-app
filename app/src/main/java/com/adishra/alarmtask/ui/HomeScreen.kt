@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -55,6 +56,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.adishra.alarmtask.PRIVACY_POLICY_URL
 import com.adishra.alarmtask.data.AlarmEntity
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -63,9 +65,15 @@ fun HomeScreen(vm: AlarmViewModel, onAdd: () -> Unit, onEdit: (Int) -> Unit) {
     val alarms by vm.alarms.collectAsStateWithLifecycle()
     val next by vm.next.collectAsStateWithLifecycle()
     var toDelete by remember { mutableStateOf<AlarmEntity?>(null) }
+    var showAbout by remember { mutableStateOf(false) }
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text("Alarm Task", fontWeight = FontWeight.Bold) }) },
+        topBar = {
+            TopAppBar(
+                title = { Text("Alarm Task", fontWeight = FontWeight.Bold) },
+                actions = { IconButton(onClick = { showAbout = true }) { Icon(Icons.Default.Info, contentDescription = "About") } }
+            )
+        },
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 onClick = onAdd,
@@ -105,6 +113,8 @@ fun HomeScreen(vm: AlarmViewModel, onAdd: () -> Unit, onEdit: (Int) -> Unit) {
             }
         }
     }
+
+    if (showAbout) AboutDialog { showAbout = false }
 
     toDelete?.let { a ->
         AlertDialog(
@@ -210,4 +220,30 @@ private fun PermissionBanner() {
             }) { Text("Full-screen alarm on lock screen") }
         }
     }
+}
+
+@Composable
+private fun AboutDialog(onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val version = remember {
+        runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: ""
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Alarm Task") },
+        text = {
+            Text(
+                "Version $version\n\nThe camera is used only on the alarm screen, to check that you are awake. " +
+                    "Camera images are analysed on your phone and are never saved or uploaded."
+            )
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        dismissButton = if (PRIVACY_POLICY_URL.isNotBlank()) {
+            {
+                TextButton(onClick = { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(PRIVACY_POLICY_URL))) }) {
+                    Text("Privacy policy")
+                }
+            }
+        } else null
+    )
 }

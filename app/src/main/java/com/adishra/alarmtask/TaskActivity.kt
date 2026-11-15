@@ -12,6 +12,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
@@ -19,28 +20,25 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,17 +51,14 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.adishra.alarmtask.service.AlarmService
 import com.adishra.alarmtask.ui.AlarmTheme
-import com.adishra.alarmtask.verify.SimulatedTaskVerifier
-import com.adishra.alarmtask.verify.TaskVerifier
+import com.adishra.alarmtask.verify.Challenge
+import com.adishra.alarmtask.verify.FaceAnalyzer
+import com.adishra.alarmtask.verify.LivenessChecker
+import com.adishra.alarmtask.verify.LivenessPhase
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-
-private enum class VerifyState { IDLE, ANALYZING, VERIFIED, FAILED }
+import java.util.concurrent.Executors
 
 class TaskActivity : ComponentActivity() {
-
-    private val verifier: TaskVerifier = SimulatedTaskVerifier()
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -75,7 +70,7 @@ class TaskActivity : ComponentActivity() {
         val taskName = intent.getStringExtra(Extras.TASK_NAME) ?: "Complete your task"
         setContent {
             AlarmTheme {
-                TaskScreen(taskName, verifier) {
+                TaskScreen(taskName) {
                     stopService(Intent(this, AlarmService::class.java))
                     finish()
                 }
@@ -85,16 +80,25 @@ class TaskActivity : ComponentActivity() {
 }
 
 @Composable
-private fun TaskScreen(taskName: String, verifier: TaskVerifier, onDone: () -> Unit) {
+private fun TaskScreen(taskName: String, onDone: () -> Unit) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
     var granted by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
     }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
-    var cameraReady by remember { mutableStateOf(false) }
-    var state by remember { mutableStateOf(VerifyState.IDLE) }
     var confirmEmergency by remember { mutableStateOf(false) }
+
+    val challenge = remember { Challenge.values().random() }
+    val checker = remember { LivenessChecker(challenge) }
+    var phase by remember { mutableStateOf(LivenessPhase.NO_FACE) }
+    val analyzer = remember { FaceAnalyzer { sample -> phase = checker.update(sample) } }
+    DisposableEffect(Unit) { onDispose { analyzer.close() } }
+    LaunchedEffect(phase) {
+        if (phase == LivenessPhase.PASSED) {
+            delay(800)
+            onDone()
+        }
+    }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
@@ -110,42 +114,25 @@ private fun TaskScreen(taskName: String, verifier: TaskVerifier, onDone: () -> U
                 contentAlignment = Alignment.Center
             ) {
                 if (granted) {
-                    CameraPreview(Modifier.fillMaxSize()) { cameraReady = it }
+                    CameraPreview(Modifier.fillMaxSize(), analyzer)
                 } else {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
-                        Text("Camera permission is needed to verify your task.", style = MaterialTheme.typography.bodyLarge)
+                        Text("Camera permission is needed to check that you are awake.", style = MaterialTheme.typography.bodyLarge)
                         Spacer(Modifier.height(12.dp))
                         Button(onClick = { launcher.launch(Manifest.permission.CAMERA) }) { Text("Allow camera") }
                     }
                 }
             }
 
-            when (state) {
-                VerifyState.ANALYZING -> Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.width(12.dp))
-                    Text("Analyzing task…")
-                }
-                VerifyState.VERIFIED -> Text("Verified ✓", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                VerifyState.FAILED -> Text("Couldn’t verify. Make sure the camera is working and try again.", color = MaterialTheme.colorScheme.error)
-                VerifyState.IDLE -> Text("Show your task to the camera, then tap the button.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val instruction = when (challenge) {
+                Challenge.SMILE -> "Look at the camera, relax, then give a big smile 😊"
+                Challenge.TURN_HEAD -> "Look straight at the camera, then turn your head to one side"
             }
-
-            Button(
-                onClick = {
-                    state = VerifyState.ANALYZING
-                    scope.launch {
-                        if (verifier.verify(cameraReady)) {
-                            state = VerifyState.VERIFIED
-                            delay(800)
-                            onDone()
-                        } else state = VerifyState.FAILED
-                    }
-                },
-                enabled = granted && cameraReady && state != VerifyState.ANALYZING && state != VerifyState.VERIFIED,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth().height(56.dp)
-            ) { Text("Capture & Verify", style = MaterialTheme.typography.titleMedium) }
+            when (phase) {
+                LivenessPhase.NO_FACE -> Text("Show your face to the camera", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                LivenessPhase.IN_PROGRESS -> Text(instruction, style = MaterialTheme.typography.titleMedium)
+                LivenessPhase.PASSED -> Text("Verified ✓", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+            }
 
             TextButton(onClick = { confirmEmergency = true }) {
                 Text("Emergency dismiss", style = MaterialTheme.typography.bodySmall)
@@ -165,8 +152,11 @@ private fun TaskScreen(taskName: String, verifier: TaskVerifier, onDone: () -> U
 }
 
 @Composable
-private fun CameraPreview(modifier: Modifier, onReady: (Boolean) -> Unit) {
+private fun CameraPreview(modifier: Modifier, analyzer: ImageAnalysis.Analyzer) {
     val owner = LocalLifecycleOwner.current
+    val executor = remember { Executors.newSingleThreadExecutor() }
+    DisposableEffect(Unit) { onDispose { executor.shutdown() } }
+
     AndroidView(
         modifier = modifier,
         factory = { c ->
@@ -176,13 +166,16 @@ private fun CameraPreview(modifier: Modifier, onReady: (Boolean) -> Unit) {
                     try {
                         val provider = future.get()
                         val preview = Preview.Builder().build().also { it.setSurfaceProvider(view.surfaceProvider) }
+                        val analysis = ImageAnalysis.Builder()
+                            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                            .build()
+                            .also { it.setAnalyzer(executor, analyzer) }
                         val selector = if (provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA))
                             CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
                         provider.unbindAll()
-                        provider.bindToLifecycle(owner, selector, preview)
-                        onReady(true)
-                    } catch (e: Exception) {
-                        onReady(false)
+                        provider.bindToLifecycle(owner, selector, preview, analysis)
+                    } catch (_: Exception) {
+                        // Camera unavailable: the user can still use "Emergency dismiss".
                     }
                 }, ContextCompat.getMainExecutor(c))
             }

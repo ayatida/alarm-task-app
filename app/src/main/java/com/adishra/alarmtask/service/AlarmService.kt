@@ -19,6 +19,7 @@ import android.os.Vibrator
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.adishra.alarmtask.Extras
+import com.adishra.alarmtask.R
 import com.adishra.alarmtask.TaskActivity
 
 class AlarmService : Service() {
@@ -44,7 +45,7 @@ class AlarmService : Service() {
         )
 
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setSmallIcon(R.drawable.ic_stat_alarm)
             .setContentTitle("Alarm: $taskName")
             .setContentText("Tap to complete your task")
             .setCategory(NotificationCompat.CATEGORY_ALARM)
