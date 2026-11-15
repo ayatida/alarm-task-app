@@ -1,6 +1,10 @@
 package com.adishra.alarmtask.data
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import com.adishra.alarmtask.scheduler.AlarmScheduler
 
 class AlarmRepository(
@@ -43,6 +47,43 @@ class AlarmRepository(
             scheduler.schedule(alarm)
         }
         return alarm
+    }
+
+    /**
+     * Called when the user successfully verifies the task.
+     * Sends an SMS notification to the contact person if configured.
+     */
+    suspend fun markCompleted(alarm: AlarmEntity, context: Context) {
+        if (alarm.contactPhone.isNotBlank()) {
+            val message = buildString {
+                append("✅ Task completed: ")
+                append(alarm.taskName.ifBlank { "your alarm task" })
+                append("\nTime: ${String.format("%02d:%02d", alarm.hour, alarm.minute)}")
+                if (alarm.contactName.isNotBlank()) {
+                    append("\nNotified by: ${alarm.contactName}")
+                }
+            }
+            sendSms(context, alarm.contactPhone, message)
+        }
+    }
+
+    private fun sendSms(context: Context, phone: String, message: String) {
+        val intent = Intent(Intent.ACTION_SENDTO).apply {
+            data = Uri.parse("smsto:$phone")
+            putExtra("sms_body", message)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            // SMS app not available; fall back to a plain send
+            val fallback = Intent(Intent.ACTION_SEND).apply {
+                putExtra("sms_body", message)
+                type = "text/plain"
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try { context.startActivity(fallback) } catch (_: Exception) { /* nothing we can do */ }
+        }
     }
 
     companion object {

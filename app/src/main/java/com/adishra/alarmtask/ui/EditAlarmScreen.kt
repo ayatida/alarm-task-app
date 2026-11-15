@@ -69,10 +69,12 @@ fun EditAlarmScreen(alarmId: Int, vm: AlarmViewModel, onBack: () -> Unit) {
 private fun EditForm(a: AlarmEntity, modifier: Modifier, onSave: (AlarmEntity) -> Unit) {
     val time = rememberTimePickerState(initialHour = a.hour, initialMinute = a.minute, is24Hour = false)
     var task by remember { mutableStateOf(a.taskName) }
+    var contactName by remember { mutableStateOf(a.contactName) }
+    var contactPhone by remember { mutableStateOf(a.contactPhone) }
     var repeat by remember { mutableStateOf(a.repeatType) }
     var days by remember { mutableStateOf(a.selectedDays.toSet()) }
     val weeklyInvalid = repeat == RepeatType.WEEKLY && days.isEmpty()
-    val valid = task.isNotBlank() && !weeklyInvalid
+    val valid = !weeklyInvalid // Task can be blank now (random)
 
     Column(
         modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -84,12 +86,31 @@ private fun EditForm(a: AlarmEntity, modifier: Modifier, onSave: (AlarmEntity) -
         OutlinedTextField(
             value = task,
             onValueChange = { task = it },
-            label = { Text("Task to complete (e.g. Take medicine)") },
+            label = { Text("Task (blank for random physical task)") },
             singleLine = true,
-            isError = task.isBlank(),
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth()
         )
+
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Notify contact on completion", style = MaterialTheme.typography.titleMedium)
+            OutlinedTextField(
+                value = contactName,
+                onValueChange = { contactName = it },
+                label = { Text("Contact Name") },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = contactPhone,
+                onValueChange = { contactPhone = it },
+                label = { Text("Phone Number") },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
 
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Repeat", style = MaterialTheme.typography.titleMedium)
@@ -122,6 +143,8 @@ private fun EditForm(a: AlarmEntity, modifier: Modifier, onSave: (AlarmEntity) -
                 onSave(
                     a.copy(
                         hour = time.hour, minute = time.minute, taskName = task.trim(),
+                        contactName = contactName.trim(),
+                        contactPhone = contactPhone.trim(),
                         repeatType = repeat,
                         selectedDays = if (repeat == RepeatType.WEEKLY) days.sorted() else emptyList(),
                         isEnabled = true

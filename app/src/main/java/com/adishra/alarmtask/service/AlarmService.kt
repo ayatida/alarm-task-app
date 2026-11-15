@@ -83,18 +83,18 @@ class AlarmService : Service() {
 
     @Suppress("DEPRECATION")
     private fun startVibration() {
-        vibrator = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        vibrator = ContextCompat.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
         vibrator?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 600, 400), 0))
     }
 
     private fun acquireWakeLock() {
         if (wakeLock?.isHeld == true) return
-        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        val pm = ContextCompat.getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "alarmtask:ring").apply { acquire(MAX_RING_MS) }
     }
 
     private fun createChannel() {
-        val nm = getSystemService(NotificationManager::class.java)
+        val nm = ContextCompat.getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(CHANNEL_ID) == null) {
             nm.createNotificationChannel(
                 NotificationChannel(CHANNEL_ID, "Alarms", NotificationManager.IMPORTANCE_HIGH)

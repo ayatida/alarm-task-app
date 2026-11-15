@@ -49,12 +49,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.adishra.alarmtask.data.AlarmRepository
 import com.adishra.alarmtask.service.AlarmService
 import com.adishra.alarmtask.ui.AlarmTheme
 import com.adishra.alarmtask.verify.Challenge
 import com.adishra.alarmtask.verify.FaceAnalyzer
 import com.adishra.alarmtask.verify.LivenessChecker
 import com.adishra.alarmtask.verify.LivenessPhase
+import com.adishra.alarmtask.verify.RandomTaskPool
 import kotlinx.coroutines.delay
 import java.util.concurrent.Executors
 
@@ -68,9 +70,10 @@ class TaskActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this) { /* back is disabled while the alarm is active */ }
 
         val taskName = intent.getStringExtra(Extras.TASK_NAME) ?: "Complete your task"
+        val alarmId = intent.getIntExtra(Extras.ALARM_ID, -1)
         setContent {
             AlarmTheme {
-                TaskScreen(taskName) {
+                TaskScreen(taskName, alarmId) {
                     stopService(Intent(this, AlarmService::class.java))
                     finish()
                 }
@@ -80,7 +83,7 @@ class TaskActivity : ComponentActivity() {
 }
 
 @Composable
-private fun TaskScreen(taskName: String, onDone: () -> Unit) {
+private fun TaskScreen(taskName: String, alarmId: Int, onDone: () -> Unit) {
     val ctx = LocalContext.current
     var granted by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
@@ -96,6 +99,14 @@ private fun TaskScreen(taskName: String, onDone: () -> Unit) {
     LaunchedEffect(phase) {
         if (phase == LivenessPhase.PASSED) {
             delay(800)
+            // Notify the contact person if one is configured.
+            if (alarmId > 0) {
+                val repo = AlarmRepository.create(ctx)
+                val alarm = repo.get(alarmId)
+                if (alarm != null) {
+                    repo.markCompleted(alarm, ctx)
+                }
+            }
             onDone()
         }
     }
