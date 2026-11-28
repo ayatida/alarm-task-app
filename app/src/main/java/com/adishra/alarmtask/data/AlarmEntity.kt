@@ -3,13 +3,11 @@ package com.adishra.alarmtask.data
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import androidx.room.TypeConverter
-import androidx.room.TypeConverters
 
 enum class RepeatType { NONE, DAILY, WEEKLY }
 
 /** selectedDays uses ISO numbering: 1 = Monday ... 7 = Sunday. Only used when repeatType == WEEKLY. */
 @Entity(tableName = "alarms")
-@TypeConverters(Converters::class)
 data class AlarmEntity(
     @PrimaryKey(autoGenerate = true) val id: Int = 0,
     val hour: Int,
@@ -18,12 +16,16 @@ data class AlarmEntity(
     val repeatType: RepeatType = RepeatType.NONE,
     val selectedDays: List<Int> = emptyList(),
     val isEnabled: Boolean = true,
-    /** If blank, a random physical task is assigned at alarm time. */
-    val taskType: String = "",
-    /** Contact person to notify after task completion. Blank = no notification. */
-    val contactName: String = "",
-    val contactPhone: String = ""
-)
+    /** Reference photo(s) of the task, stored privately in the app. Paths are joined with "|". */
+    val referencePaths: String? = null,
+    val contactName: String? = null,
+    val contactPhone: String? = null,
+    val contactEmail: String? = null,
+    /** Your own name, shown to the contact in the message. */
+    val senderName: String? = null
+) {
+    fun referenceList(): List<String> = referencePaths?.split("|")?.filter { it.isNotBlank() }.orEmpty()
+}
 
 class Converters {
     @TypeConverter

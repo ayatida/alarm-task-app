@@ -39,6 +39,7 @@ class AlarmService : Service() {
         val taskIntent = Intent(this, TaskActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             .putExtra(Extras.TASK_NAME, taskName)
+            .putExtra(Extras.ALARM_ID, intent?.getIntExtra(Extras.ALARM_ID, -1) ?: -1)
         // FLAG_UPDATE_CURRENT so the extras (task name) are refreshed for every alarm.
         val taskPi = PendingIntent.getActivity(
             this, 3, taskIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
@@ -83,18 +84,18 @@ class AlarmService : Service() {
 
     @Suppress("DEPRECATION")
     private fun startVibration() {
-        vibrator = ContextCompat.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        vibrator = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
         vibrator?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 600, 400), 0))
     }
 
     private fun acquireWakeLock() {
         if (wakeLock?.isHeld == true) return
-        val pm = ContextCompat.getSystemService(Context.POWER_SERVICE) as PowerManager
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "alarmtask:ring").apply { acquire(MAX_RING_MS) }
     }
 
     private fun createChannel() {
-        val nm = ContextCompat.getSystemService(NotificationManager::class.java)
+        val nm = getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(CHANNEL_ID) == null) {
             nm.createNotificationChannel(
                 NotificationChannel(CHANNEL_ID, "Alarms", NotificationManager.IMPORTANCE_HIGH)

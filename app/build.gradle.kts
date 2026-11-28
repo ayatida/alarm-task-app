@@ -14,8 +14,11 @@ android {
         minSdk = 28
         targetSdk = 36
         // CI passes VERSION_CODE (run number) and VERSION_NAME (git tag) for release builds.
-        versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 3
-        versionName = System.getenv("VERSION_NAME") ?: "0.3.0"
+        versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 4
+        versionName = System.getenv("VERSION_NAME") ?: "0.4.0"
+        // Address and token of your own backend (see /backend). Empty = AI check and email are switched off.
+        buildConfigField("String", "VERIFY_API_URL", "\"${System.getenv("VERIFY_API_URL") ?: ""}\"")
+        buildConfigField("String", "APP_TOKEN", "\"${System.getenv("APP_TOKEN") ?: ""}\"")
     }
 
     signingConfigs {
@@ -46,7 +49,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     lint { abortOnError = false }
 }
 
@@ -78,6 +84,8 @@ dependencies {
     implementation("androidx.room:room-runtime:$roomVersion")
     implementation("androidx.room:room-ktx:$roomVersion")
     ksp("androidx.room:room-compiler:$roomVersion")
+
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
 
     testImplementation("junit:junit:4.13.2")
 }

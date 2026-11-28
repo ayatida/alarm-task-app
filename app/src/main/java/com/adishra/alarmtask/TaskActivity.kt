@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -37,8 +38,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,16 +52,29 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.adishra.alarmtask.data.AlarmEntity
 import com.adishra.alarmtask.data.AlarmRepository
+import com.adishra.alarmtask.data.Prefs
+import com.adishra.alarmtask.data.ReferenceStore
+import com.adishra.alarmtask.notify.CompletionStatus
+import com.adishra.alarmtask.notify.ContactNotifier
 import com.adishra.alarmtask.service.AlarmService
 import com.adishra.alarmtask.ui.AlarmTheme
 import com.adishra.alarmtask.verify.Challenge
 import com.adishra.alarmtask.verify.FaceAnalyzer
+import com.adishra.alarmtask.verify.FrameBuffer
 import com.adishra.alarmtask.verify.LivenessChecker
 import com.adishra.alarmtask.verify.LivenessPhase
-import com.adishra.alarmtask.verify.RandomTaskPool
-import kotlinx.coroutines.delay
+import com.adishra.alarmtask.verify.VerifyApi
+import com.adishra.alarmtask.verify.VerifyTracker
 import java.util.concurrent.Executors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+
+private const val CHECK_INTERVAL_MS = 4_000L
+private const val MAX_CLOUD_CHECKS = 15 // about one minute of trying, then fall back to the basic check
 
 class TaskActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -83,7 +99,27 @@ class TaskActivity : ComponentActivity() {
 }
 
 @Composable
-private fun TaskScreen(taskName: String, alarmId: Int, onDone: () -> Unit) {
+private fun TaskScreen(taskName: String, alarmId: Int, onFinished: () -> Unit) {
+    val ctx = LocalContext.current
+    var alarm by remember { mutableStateOf<AlarmEntity?>(null) }
+    var loaded by remember { mutableStateOf(alarmId <= 0) }
+    LaunchedEffect(alarmId) {
+        if (alarmId > 0) {
+            alarm = AlarmRepository.create(ctx).get(alarmId)
+            loaded = true
+        }
+    }
+    if (!loaded) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Box(contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        }
+    } else {
+        TaskContent(alarm?.taskName?.ifBlank { null } ?: taskName, alarm, onFinished)
+    }
+}
+
+@Composable
+private fun TaskContent(taskName: String, alarm: AlarmEntity?, onFinished: () -> Unit) {
     val ctx = LocalContext.current
     var granted by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
@@ -91,23 +127,68 @@ private fun TaskScreen(taskName: String, alarmId: Int, onDone: () -> Unit) {
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
     var confirmEmergency by remember { mutableStateOf(false) }
 
+    // ---- Mode: AI check (needs backend + user consent) or basic liveness check ----
+    val cloudAllowed = remember { VerifyApi.isConfigured && Prefs.aiConsent(ctx) }
+    var cloudFailed by remember { mutableStateOf(false) }
+    val useCloud = cloudAllowed && !cloudFailed
+    val useCloudState = rememberUpdatedState(useCloud)
+
+    // Basic check
     val challenge = remember { Challenge.values().random() }
-    val checker = remember { LivenessChecker(challenge) }
-    var phase by remember { mutableStateOf(LivenessPhase.NO_FACE) }
-    val analyzer = remember { FaceAnalyzer { sample -> phase = checker.update(sample) } }
+    val checkerState = rememberUpdatedState(remember(useCloud) { LivenessChecker(challenge) })
+    val phaseState = remember { mutableStateOf(LivenessPhase.NO_FACE) }
+    val phase by phaseState
+    LaunchedEffect(useCloud) { phaseState.value = LivenessPhase.NO_FACE }
+
+    // AI check
+    val frames = remember { FrameBuffer() }
+    var cloudPassed by remember { mutableStateOf(false) }
+    var statusLine by remember { mutableStateOf("Show yourself and your task to the camera") }
+    var streak by remember { mutableIntStateOf(0) }
+
+    val analyzer = remember {
+        FaceAnalyzer(
+            onSample = { s -> if (!useCloudState.value) phaseState.value = checkerState.value.update(s) },
+            onFrame = { frames.add(it) }
+        )
+    }
     DisposableEffect(Unit) { onDispose { analyzer.close() } }
-    LaunchedEffect(phase) {
-        if (phase == LivenessPhase.PASSED) {
-            delay(800)
-            // Notify the contact person if one is configured.
-            if (alarmId > 0) {
-                val repo = AlarmRepository.create(ctx)
-                val alarm = repo.get(alarmId)
-                if (alarm != null) {
-                    repo.markCompleted(alarm, ctx)
-                }
+
+    LaunchedEffect(useCloud) {
+        if (!useCloud) return@LaunchedEffect
+        val refs = withContext(Dispatchers.IO) { alarm?.referenceList().orEmpty().mapNotNull { ReferenceStore.readBytes(it) } }
+        val tracker = VerifyTracker()
+        var failures = 0
+        var checks = 0
+        while (isActive && !cloudPassed) {
+            delay(CHECK_INTERVAL_MS)
+            val snapshot = frames.snapshot()
+            if (snapshot.size < 2) { statusLine = "Show yourself and your task to the camera"; continue }
+            if (checks >= MAX_CLOUD_CHECKS) { cloudFailed = true; break }
+            checks++
+            statusLine = "Analyzing…"
+            val result = VerifyApi.verify(taskName, refs, snapshot)
+            if (result == null) {
+                if (++failures >= 2) { cloudFailed = true; break }
+                continue
             }
-            onDone()
+            failures = 0
+            statusLine = result.reason.ifBlank { if (result.performed) "Looks good, keep going" else "I can't see the task yet" }
+            if (tracker.onResult(result.performed, result.confidence)) cloudPassed = true
+            streak = tracker.streak
+        }
+    }
+
+    fun finishWith(status: CompletionStatus) {
+        alarm?.let { ContactNotifier.notify(ctx, it, status) }
+        onFinished()
+    }
+
+    val passed = if (useCloud) cloudPassed else phase == LivenessPhase.PASSED
+    LaunchedEffect(passed) {
+        if (passed) {
+            delay(800)
+            finishWith(CompletionStatus.COMPLETED)
         }
     }
 
@@ -128,21 +209,32 @@ private fun TaskScreen(taskName: String, alarmId: Int, onDone: () -> Unit) {
                     CameraPreview(Modifier.fillMaxSize(), analyzer)
                 } else {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
-                        Text("Camera permission is needed to check that you are awake.", style = MaterialTheme.typography.bodyLarge)
+                        Text("Camera permission is needed to check your task.", style = MaterialTheme.typography.bodyLarge)
                         Spacer(Modifier.height(12.dp))
                         Button(onClick = { launcher.launch(Manifest.permission.CAMERA) }) { Text("Allow camera") }
                     }
                 }
             }
 
-            val instruction = when (challenge) {
-                Challenge.SMILE -> "Look at the camera, relax, then give a big smile 😊"
-                Challenge.TURN_HEAD -> "Look straight at the camera, then turn your head to one side"
+            if (cloudAllowed && cloudFailed) {
+                Text("AI check unavailable right now, using the basic camera check.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
-            when (phase) {
-                LivenessPhase.NO_FACE -> Text("Show your face to the camera", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                LivenessPhase.IN_PROGRESS -> Text(instruction, style = MaterialTheme.typography.titleMedium)
-                LivenessPhase.PASSED -> Text("Verified ✓", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+            if (useCloud) {
+                if (cloudPassed) Text("Verified ✓", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                else {
+                    Text(statusLine, style = MaterialTheme.typography.titleMedium)
+                    Text("Confirmed $streak of 2", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else {
+                val instruction = when (challenge) {
+                    Challenge.SMILE -> "Look at the camera, relax, then give a big smile 😊"
+                    Challenge.TURN_HEAD -> "Look straight at the camera, then turn your head to one side"
+                }
+                when (phase) {
+                    LivenessPhase.NO_FACE -> Text("Show your face to the camera", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    LivenessPhase.IN_PROGRESS -> Text(instruction, style = MaterialTheme.typography.titleMedium)
+                    LivenessPhase.PASSED -> Text("Verified ✓", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                }
             }
 
             TextButton(onClick = { confirmEmergency = true }) {
@@ -155,8 +247,8 @@ private fun TaskScreen(taskName: String, alarmId: Int, onDone: () -> Unit) {
         AlertDialog(
             onDismissRequest = { confirmEmergency = false },
             title = { Text("Dismiss without verifying?") },
-            text = { Text("Use this only if the camera is not working.") },
-            confirmButton = { TextButton(onClick = onDone) { Text("Dismiss alarm") } },
+            text = { Text("Use this only if the camera is not working. Your contact is told that the task check was skipped.") },
+            confirmButton = { TextButton(onClick = { finishWith(CompletionStatus.SKIPPED) }) { Text("Dismiss alarm") } },
             dismissButton = { TextButton(onClick = { confirmEmergency = false }) { Text("Cancel") } }
         )
     }

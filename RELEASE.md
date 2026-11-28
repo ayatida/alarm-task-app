@@ -33,6 +33,15 @@ The "Release" workflow runs the unit tests, builds a signed **.aab** (for Play) 
 - Personal accounts created after 13 Nov 2023: run a **closed test with at least 12 opted-in testers for 14 continuous days**, then apply for production access.
 - Needed assets: 512×512 icon, 1024×500 feature graphic, 2+ phone screenshots, short and full description, content rating questionnaire.
 
+## 5b. Backend (AI check + contact email)
+Deploy `backend/` first (see backend/README.md) and set the `VERIFY_API_URL` variable and `APP_TOKEN` secret in GitHub.
+Without them the app still works: it uses the on-device smile / head-turn check and no email is sent.
+Play Console: in Data safety, declare that photos/videos are shared with a service provider only when the user turns on the AI check,
+and that email addresses of contacts are processed to send the message the user asked for.
+
 ## 6. Known limits (be honest in the store listing)
-- The camera check confirms that a live person looks at the camera and does a random action (smile / turn head). It does **not** prove that a specific task, such as taking medicine, was done. Do not market it as medical or health verification.
+- The basic check only shows a live person at the camera (smile / turn head). The AI check judges a few frames against the task and your example,
+  so it can be wrong or be fooled. It does **not** prove that someone swallowed a medicine. Do not market it as medical or health verification.
+- AI checks cost money per request and need internet; the app falls back to the basic check when the AI is unavailable.
+- Phone-only contacts need one tap to send the SMS (Google Play does not allow silent SMS sending for normal apps).
 - Some phone brands kill background apps; alarms can be late there. Ask users to allow the app in battery settings.

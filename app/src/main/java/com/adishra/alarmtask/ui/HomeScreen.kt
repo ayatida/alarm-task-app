@@ -234,7 +234,7 @@ private fun AboutDialog(onDismiss: () -> Unit) {
         text = {
             Text(
                 "Version $version\n\nThe camera is used only on the alarm screen, to check that you are awake. " +
-                    "Camera images are analysed on your phone and are never saved or uploaded."
+                    "If you allow the AI task check, a few small camera frames and your task example are sent to the analysis server while the alarm rings; they are not stored. Without it, the camera is analysed only on your phone."
             )
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
