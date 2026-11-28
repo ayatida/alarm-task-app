@@ -9,3 +9,5 @@ local.properties
 *.keystore
 keystore.properties
 release.jks.b64
+
+backend/.env
